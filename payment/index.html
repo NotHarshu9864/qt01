@@ -1,0 +1,297 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>UPI Payment Gateway</title>
+    <style>
+        :root {
+            --primary: #4f46e5;
+            --primary-hover: #4338ca;
+            --danger: #ef4444;
+            --danger-hover: #dc2626;
+            --bg: #f3f4f6;
+            --card: #ffffff;
+            --text: #111827;
+            --muted: #6b7280;
+            --border: #e5e7eb;
+        }
+        * { box-sizing: border-box; margin: 0; padding: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+        body { background-color: var(--bg); color: var(--text); display: flex; justify-content: center; align-items: center; min-height: 100vh; padding: 1rem; }
+        .container { background: var(--card); width: 100%; max-width: 420px; border-radius: 12px; box-shadow: 0 10px 25px rgba(0, 0, 0, 0.05); padding: 2rem; }
+        h2 { font-size: 1.5rem; margin-bottom: 0.25rem; text-align: center; }
+        p.subtitle { color: var(--muted); font-size: 0.875rem; text-align: center; margin-bottom: 1.5rem; }
+        .form-group { margin-bottom: 1rem; }
+        label { display: block; font-size: 0.875rem; font-weight: 500; margin-bottom: 0.375rem; }
+        input[type="number"], input[type="text"], input[type="password"] {
+            width: 100%; padding: 0.625rem 0.75rem; border: 1px solid var(--border); border-radius: 8px; font-size: 1rem; outline: none; transition: border-color 0.15s;
+        }
+        input:focus { border-color: var(--primary); }
+        .checkbox-group { display: flex; align-items: center; gap: 0.5rem; margin-bottom: 1.25rem; }
+        .checkbox-group label { margin-bottom: 0; cursor: pointer; }
+        button {
+            width: 100%; padding: 0.75rem; border: none; border-radius: 8px; font-size: 1rem; font-weight: 600; cursor: pointer; transition: background-color 0.15s;
+        }
+        .btn-primary { background-color: var(--primary); color: white; }
+        .btn-primary:hover { background-color: var(--primary-hover); }
+        .btn-primary:disabled { background-color: #a5b4fc; cursor: not-allowed; }
+        .btn-danger { background-color: var(--danger); color: white; margin-top: 0.75rem; }
+        .btn-danger:hover { background-color: var(--danger-hover); }
+        .btn-upi { display: block; text-align: center; background-color: #10b981; color: white; text-decoration: none; padding: 0.75rem; border-radius: 8px; font-weight: 600; margin-top: 1rem; }
+        .btn-upi:hover { background-color: #059669; }
+        
+        .hidden { display: none !important; }
+        .qr-wrapper { text-align: center; margin: 1.25rem 0; padding: 1rem; border: 1px dashed var(--border); border-radius: 8px; }
+        .qr-wrapper img { width: 200px; height: 200px; margin: 0 auto; display: block; }
+        .order-details { background: #f9fafb; padding: 1rem; border-radius: 8px; font-size: 0.875rem; margin-bottom: 1rem; }
+        .order-details div { display: flex; justify-content: space-between; margin-bottom: 0.4rem; }
+        .order-details div:last-child { margin-bottom: 0; }
+        .status-badge { font-weight: 700; padding: 2px 8px; border-radius: 999px; font-size: 0.75rem; }
+        .status-PENDING { background: #fef3c7; color: #92400e; }
+        .status-PAID { background: #d1fae5; color: #065f46; }
+        .status-CANCELLED, .status-EXPIRED { background: #fee2e2; color: #991b1b; }
+        .error-msg { color: var(--danger); font-size: 0.875rem; margin-top: 0.75rem; text-align: center; }
+        .warning-note { font-size: 0.75rem; color: #b45309; background: #fffbeb; padding: 0.5rem; border-radius: 6px; margin-bottom: 1rem; border: 1px solid #fde68a; }
+    </style>
+</head>
+<body>
+
+<div class="container">
+    <!-- Step 1: Create Order Form -->
+    <div id="create-section">
+        <h2>Make a Payment</h2>
+        <p class="subtitle">Enter details to generate a UPI payment session</p>
+
+        <div class="warning-note">
+            <strong>Security Note:</strong> In production, route API calls through your backend so your <code>x-api-key</code> is not exposed in browser source code.
+        </div>
+
+        <form id="payment-form">
+            <div class="form-group">
+                <label for="baseUrl">API Base URL</label>
+                <input type="text" id="baseUrl" value="https://example.com" required>
+            </div>
+            <div class="form-group">
+                <label for="apiKey">API Key (x-api-key)</label>
+                <input type="password" id="apiKey" placeholder="Enter your API key" required>
+            </div>
+            <div class="form-group">
+                <label for="amount">Amount (INR)</label>
+                <input type="number" id="amount" value="100" min="1" step="any" required>
+            </div>
+            <div class="form-group">
+                <label for="deviceId">Device ID</label>
+                <input type="text" id="deviceId" value="DEV_12345" required>
+            </div>
+            <div class="checkbox-group">
+                <input type="checkbox" id="uniquePaise" checked>
+                <label for="uniquePaise">Use Unique Paise (for auto-verification)</label>
+            </div>
+            <button type="submit" id="submit-btn" class="btn-primary">Create Payment Session</button>
+        </form>
+        <div id="create-error" class="error-msg hidden"></div>
+    </div>
+
+    <!-- Step 2: Active Payment Session -->
+    <div id="checkout-section" class="hidden">
+        <h2>Complete Payment</h2>
+        <p class="subtitle">Scan QR code or click below to pay via UPI</p>
+
+        <div class="order-details">
+            <div><span>Order ID:</span> <strong id="display-orderId">-</strong></div>
+            <div><span>Payable Amount:</span> <strong id="display-amount">-</strong></div>
+            <div><span>Expires At:</span> <span id="display-expires">-</span></div>
+            <div><span>Status:</span> <span id="display-status" class="status-badge status-PENDING">PENDING</span></div>
+            <div id="txn-row" class="hidden"><span>Transaction ID:</span> <strong id="display-txn">-</strong></div>
+        </div>
+
+        <div id="qr-container" class="qr-wrapper">
+            <img id="qr-image" src="" alt="UPI QR Code">
+            <p style="font-size: 0.75rem; color: var(--muted); margin-top: 0.5rem;">Scan with any UPI App (GPay, PhonePe, Paytm, FamPay)</p>
+        </div>
+
+        <a id="upi-link-btn" href="#" class="btn-upi">Pay Now via UPI App</a>
+        <button id="cancel-btn" type="button" class="btn-danger">Cancel Payment</button>
+        <button id="reset-btn" type="button" class="btn-primary hidden" style="margin-top: 0.75rem;">Start New Payment</button>
+        <div id="checkout-error" class="error-msg hidden"></div>
+    </div>
+</div>
+
+<script>
+    let currentOrderId = null;
+    let pollInterval = null;
+
+    const createSection = document.getElementById('create-section');
+    const checkoutSection = document.getElementById('checkout-section');
+    const paymentForm = document.getElementById('payment-form');
+    const submitBtn = document.getElementById('submit-btn');
+    const createError = document.getElementById('create-error');
+    const checkoutError = document.getElementById('checkout-error');
+
+    const getBaseUrl = () => document.getElementById('baseUrl').value.replace(/\/+$/, '');
+    const getApiKey = () => document.getElementById('apiKey').value.trim();
+
+    // 1. Create Payment Session
+    paymentForm.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        createError.classList.add('hidden');
+        submitBtn.disabled = true;
+        submitBtn.textContent = 'Creating Session...';
+
+        const payload = {
+            amount: Number(document.getElementById('amount').value),
+            uniquePaise: document.getElementById('uniquePaise').checked,
+            deviceId: document.getElementById('deviceId').value.trim()
+        };
+
+        try {
+            const response = await fetch(`${getBaseUrl()}/api/orders`, {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'x-api-key': getApiKey()
+                },
+                body: JSON.stringify(payload)
+            });
+
+            const data = await response.json();
+
+            if (!response.ok) {
+                throw new Error(data.message || data.error || `HTTP Error ${response.status}`);
+            }
+
+            initializeCheckout(data);
+        } catch (err) {
+            createError.textContent = `Failed to create order: ${err.message}`;
+            createError.classList.remove('hidden');
+        } finally {
+            submitBtn.disabled = false;
+            submitBtn.textContent = 'Create Payment Session';
+        }
+    });
+
+    function initializeCheckout(data) {
+        currentOrderId = data.orderId;
+
+        document.getElementById('display-orderId').textContent = data.orderId;
+        document.getElementById('display-amount').textContent = `₹${data.amount}`;
+        document.getElementById('display-expires').textContent = data.expiresAt 
+            ? new Date(data.expiresAt).toLocaleTimeString() 
+            : 'N/A';
+
+        // Set UPI deep link and generate QR code via public QR API
+        const upiBtn = document.getElementById('upi-link-btn');
+        const qrImg = document.getElementById('qr-image');
+        if (data.upiLink) {
+            upiBtn.href = data.upiLink;
+            qrImg.src = `https://api.qrserver.com/v1/create-qr-code/?size=200x200&data=${encodeURIComponent(data.upiLink)}`;
+        }
+
+        updateStatusUI('PENDING', null);
+
+        createSection.classList.add('hidden');
+        checkoutSection.classList.remove('hidden');
+
+        // Start polling every 3 seconds
+        startStatusPolling();
+    }
+
+    // 3. Check Payment Status (Polling)
+    function startStatusPolling() {
+        stopStatusPolling();
+        pollInterval = setInterval(checkPaymentStatus, 3000);
+    }
+
+    function stopStatusPolling() {
+        if (pollInterval) {
+            clearInterval(pollInterval);
+            pollInterval = null;
+        }
+    }
+
+    async function checkPaymentStatus() {
+        if (!currentOrderId) return;
+
+        try {
+            const response = await fetch(`${getBaseUrl()}/api/orders/${encodeURIComponent(currentOrderId)}`, {
+                method: 'GET',
+                headers: {
+                    'x-api-key': getApiKey()
+                }
+            });
+
+            if (!response.ok) return;
+
+            const data = await response.json();
+            updateStatusUI(data.status, data.transactionId);
+
+            if (data.status === 'PAID' || data.paid === true || data.status === 'CANCELLED' || data.status === 'EXPIRED') {
+                stopStatusPolling();
+            }
+        } catch (err) {
+            console.error('Status check error:', err);
+        }
+    }
+
+    function updateStatusUI(status, transactionId) {
+        const badge = document.getElementById('display-status');
+        badge.textContent = status;
+        badge.className = `status-badge status-${status}`;
+
+        if (transactionId) {
+            document.getElementById('display-txn').textContent = transactionId;
+            document.getElementById('txn-row').classList.remove('hidden');
+        }
+
+        const isTerminal = ['PAID', 'CANCELLED', 'EXPIRED'].includes(status);
+        document.getElementById('qr-container').classList.toggle('hidden', isTerminal);
+        document.getElementById('upi-link-btn').classList.toggle('hidden', isTerminal);
+        document.getElementById('cancel-btn').classList.toggle('hidden', isTerminal);
+        document.getElementById('reset-btn').classList.toggle('hidden', !isTerminal);
+    }
+
+    // 4. Cancel Payment Session
+    document.getElementById('cancel-btn').addEventListener('click', async () => {
+        if (!currentOrderId) return;
+        const cancelBtn = document.getElementById('cancel-btn');
+        cancelBtn.disabled = true;
+        cancelBtn.textContent = 'Cancelling...';
+        checkoutError.classList.add('hidden');
+
+        try {
+            const response = await fetch(`${getBaseUrl()}/api/orders/${encodeURIComponent(currentOrderId)}/cancel`, {
+                method: 'POST',
+                headers: {
+                    'x-api-key': getApiKey()
+                }
+            });
+
+            if (!response.ok) {
+                const errData = await response.json().catch(() => ({}));
+                throw new Error(errData.message || `HTTP Error ${response.status}`);
+            }
+
+            stopStatusPolling();
+            updateStatusUI('CANCELLED', null);
+        } catch (err) {
+            checkoutError.textContent = `Cancel failed: ${err.message}`;
+            checkoutError.classList.remove('hidden');
+        } finally {
+            cancelBtn.disabled = false;
+            cancelBtn.textContent = 'Cancel Payment';
+        }
+    });
+
+    // Reset back to form
+    document.getElementById('reset-btn').addEventListener('click', () => {
+        stopStatusPolling();
+        currentOrderId = null;
+        document.getElementById('txn-row').classList.add('hidden');
+        checkoutError.classList.add('hidden');
+        checkoutSection.classList.add('hidden');
+        createSection.classList.remove('hidden');
+    });
+</script>
+
+</body>
+</html>
